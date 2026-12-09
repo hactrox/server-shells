@@ -50,7 +50,7 @@ umask 022
 # Do not add command-line overrides for these values; the script intentionally
 # uses this single, reviewable source of truth.
 # ==============================================================================
-readonly GO_VERSION="1.27.3"
+readonly GO_VERSION="1.27.5"
 readonly TMUX_VERSION="3.8"
 readonly VIM_REF="v9.2.1252"
 readonly MYSQL_APT_CONFIG_VERSION="0.8.36-1"
