@@ -6,7 +6,7 @@
 set -Eeuo pipefail
 umask 022
 
-GO_VERSION="1.27.3"
+GO_VERSION="1.27.5"
 
 log_message() {
     local level="$1" color="$2" symbol="$3"
