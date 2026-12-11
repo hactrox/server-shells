@@ -89,6 +89,7 @@ ensure_vimrc() (
     tmp="$(mktemp /tmp/vimrc.XXXXXX)"
     trap 'rm -f -- "$tmp"' EXIT
     cat >"$tmp" <<'EOF'
+set noxtermcodes
 set nocompatible
 set encoding=utf-8
 filetype plugin indent on

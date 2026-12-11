@@ -879,6 +879,7 @@ install_vim() {
     local tmp
     tmp="$(mktemp)"
     cat >"$tmp" <<'EOF'
+set noxtermcodes
 set nocompatible
 set encoding=utf-8
 filetype plugin indent on
