@@ -978,6 +978,23 @@ install_ssm() {
     success "SSM Agent service: $SSM_SERVICE"
 }
 
+# Publish a complete file without overwriting a local edit, even on concurrent runs.
+create_cloudwatch_file() (
+    local target="$1" mode="$2" tmp
+    if as_root test -f "$target"; then
+        return 0
+    fi
+    tmp="$(as_root mktemp "${target%/*}/.ec2-bootstrap.XXXXXX")"
+    trap 'as_root rm -f -- "$tmp"' EXIT
+    if (($# == 3)); then
+        as_root cp -- "$3" "$tmp"
+    else
+        as_root tee "$tmp" >/dev/null
+    fi
+    as_root chmod "$mode" "$tmp"
+    as_root ln -T -- "$tmp" "$target" || as_root test -f "$target"
+)
+
 install_cloudwatch() {
     step 'Installing and configuring Amazon CloudWatch Agent'
 
@@ -993,20 +1010,23 @@ install_cloudwatch() {
         run_logged 'Installing CloudWatch Agent' apt_env apt-get install -y "$package_file"
     fi
 
-    local config_dir='/opt/aws/amazon-cloudwatch-agent/etc'
-    local config="$config_dir/amazon-cloudwatch-agent.json" fragment=''
-    if as_root test -d "$config_dir/amazon-cloudwatch-agent.d"; then
-        # The agent leaves .tmp fragments pending until validation succeeds.
-        fragment="$(as_root find "$config_dir/amazon-cloudwatch-agent.d" -maxdepth 1 \
-            \( -type f -o -type l \) ! -name '*.tmp' -print -quit)"
-    fi
-    if [[ -z "$fragment" ]] && ! as_root test -e "$config" && ! as_root test -L "$config" &&
+    configure_cloudwatch /opt/aws/amazon-cloudwatch-agent
+}
+
+configure_cloudwatch() {
+    local config_dir="$1/etc" ctl="$1/bin/amazon-cloudwatch-agent-ctl"
+    local config="$config_dir/config.json" primary="$config_dir/amazon-cloudwatch-agent.json"
+    local fragments="$config_dir/amazon-cloudwatch-agent.d" fragment='' initialize=false
+    local reload="$config_dir/reload-config.sh"
+
+    as_root mkdir -p -- "$fragments"
+    # The agent leaves .tmp fragments pending until validation succeeds.
+    fragment="$(as_root find "$fragments" -maxdepth 1 \
+        \( -type f -o -type l \) ! -name '*.tmp' -print -quit)"
+    if [[ -z "$fragment" ]] && ! as_root test -e "$primary" && ! as_root test -L "$primary" &&
        ! systemctl is-active --quiet amazon-cloudwatch-agent; then
-        (
-            as_root mkdir -p -- "$config_dir"
-            tmp="$(as_root mktemp "$config_dir/.ec2-bootstrap.XXXXXX")"
-            trap 'as_root rm -f -- "$tmp"' EXIT
-            as_root tee "$tmp" >/dev/null <<'EOF'
+        initialize=true
+        create_cloudwatch_file "$config" 0644 <<'EOF'
 {
   "agent": {
     "metrics_collection_interval": 60
@@ -1034,15 +1054,26 @@ install_cloudwatch() {
   }
 }
 EOF
-            as_root chmod 0644 "$tmp"
-            as_root ln -T -- "$tmp" "$config" || as_root test -f "$config"
-        )
+    elif as_root test -f "$fragments/file_config.json"; then
+        create_cloudwatch_file "$config" 0600 "$fragments/file_config.json"
+    else
+        # Other inputs keep their own names. Start with an empty local supplement.
+        create_cloudwatch_file "$config" 0644 <<<'{}'
     fi
-    # The packaged systemd service reads the primary JSON and saved fragments
-    # at startup. fetch-config would replace those inputs and restart the agent.
+
+    create_cloudwatch_file "$reload" 0755 <<EOF
+#!/bin/sh
+exec flock "$config_dir" "$ctl" -a append-config -m ec2 -s -c "file:$config"
+EOF
+
+    if [[ "$initialize" == true ]]; then
+        run_logged 'Applying initial CloudWatch Agent configuration' \
+            as_root flock "$config_dir" "$ctl" -a append-config -m ec2 -c "file:$config"
+    fi
     run_logged 'Enabling and starting CloudWatch Agent' \
-        as_root systemctl enable --now amazon-cloudwatch-agent
+        as_root flock "$config_dir" systemctl enable --now amazon-cloudwatch-agent
     success "CloudWatch Agent service: $(systemctl is-active amazon-cloudwatch-agent)"
+    info "To apply edits to $config, run sudo $reload."
     warn 'Publishing metrics requires an EC2 IAM role with CloudWatchAgentServerPolicy-equivalent permissions.'
 }
 

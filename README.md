@@ -47,6 +47,18 @@ Shared options:
 The Debian script also supports `--mysql` to install Oracle MySQL from the official MySQL APT repository.
 
 Publishing CloudWatch metrics requires an instance IAM role with the appropriate permissions.
+To change the metrics on the instance, edit the JSON and apply it with the installed helper.
+
+```sh
+cd /opt/aws/amazon-cloudwatch-agent/etc
+sudoedit config.json
+sudo ./reload-config.sh
+```
+
+On a fresh installation, `config.json` contains the default metrics. Rerunning bootstrap keeps local edits.
+If the source file is missing, bootstrap copies `amazon-cloudwatch-agent.d/file_config.json` when available.
+On a previously configured agent with only other inputs, the new `config.json` starts as an empty object for additional settings.
+The helper uses `append-config` to update the matching fragment and restart the agent.
 
 Setup logs: `~/downloads/ec2-bootstrap.log` under the invoking user's home directory.
 
