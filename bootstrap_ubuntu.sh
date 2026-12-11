@@ -1074,7 +1074,6 @@ EOF
         as_root flock "$config_dir" systemctl enable --now amazon-cloudwatch-agent
     success "CloudWatch Agent service: $(systemctl is-active amazon-cloudwatch-agent)"
     info "To apply edits to $config, run sudo $reload."
-    warn 'Publishing metrics requires an EC2 IAM role with CloudWatchAgentServerPolicy-equivalent permissions.'
 }
 
 verify_installation() {
@@ -1137,6 +1136,28 @@ https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ebs-using-volumes.html
 EOF
 }
 
+ec2_iam_role_status() {
+    local imds='http://169.254.169.254/latest' token response status name
+    local result='unknown (IMDSv2 lookup failed)'
+    local -a curl_options=(--disable --silent --noproxy '*' --connect-timeout 1 --max-time 2)
+
+    # Query only the role-name listing. Pass the short-lived token via stdin.
+    if token="$(curl "${curl_options[@]}" --fail --request PUT \
+            --header 'X-aws-ec2-metadata-token-ttl-seconds: 60' "$imds/api/token")" &&
+       [[ -n "$token" ]] &&
+       response="$(curl "${curl_options[@]}" --header @- --write-out $'\n%{http_code}' \
+            "$imds/meta-data/iam/security-credentials/" <<<"X-aws-ec2-metadata-token: $token")"; then
+        status="${response##*$'\n'}"
+        name="${response%%$'\n'*}"
+        if [[ "$status" == 200 && "$name" =~ ^[A-Za-z0-9_+=,.@-]{1,64}$ ]]; then
+            result="$name"
+        elif [[ "$status" == 404 ]]; then
+            result='not found in instance metadata'
+        fi
+    fi
+    printf '%s\n' "$result"
+}
+
 print_summary() {
     printf '\n=========================================\n'
     printf 'EC2 Bootstrap Complete\n'
@@ -1152,7 +1173,10 @@ print_summary() {
     [[ "$INSTALL_TMUX" != true ]] || printf 'tmux        : %s\n' "$(/usr/local/bin/tmux -V)"
     [[ "$INSTALL_VIM" != true ]] || printf 'Vim         : %s\n' "$(/usr/local/bin/vim --version | sed -n '1p')"
     [[ "$INSTALL_SSM" != true ]] || printf 'SSM Agent   : %s\n' "$(systemctl is-active "$SSM_SERVICE")"
-    [[ "$INSTALL_CLOUDWATCH" != true ]] || printf 'CloudWatch  : %s\n' "$(systemctl is-active amazon-cloudwatch-agent)"
+    if [[ "$INSTALL_CLOUDWATCH" == true ]]; then
+        printf 'CloudWatch  : %s\n' "$(systemctl is-active amazon-cloudwatch-agent)"
+        printf 'EC2 IAM role: %s\n' "$(ec2_iam_role_status)"
+    fi
 
     if [[ "$INSTALL_GO" == true ]]; then
         printf 'In an existing Bash shell, run hash -r, then GOTOOLCHAIN=local go version to confirm.\n'

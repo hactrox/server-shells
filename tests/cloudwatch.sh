@@ -31,6 +31,47 @@ cp "$agent/etc/config.json" "$agent/etc/amazon-cloudwatch-agent.d/file_config.js
 SH
 chmod +x "$work/bin/"*
 
+check_role_summary() (
+    local endpoint='http://169.254.169.254/latest' calls="$agent/imds.requests"
+    local reply token_rc=0 lookup_rc=0 summary unknown='unknown (IMDSv2 lookup failed)'
+    curl() {
+        local url="${!#}" header IFS=' '
+        printf '%s\n' "$url" >>"$calls"
+        case "$url" in
+            "$endpoint/api/token")
+                [[ " $* " == *' --request PUT '* && " $* " == *' X-aws-ec2-metadata-token-ttl-seconds: '* ]] || return 22
+                printf 'fixture-token'
+                return "$token_rc" ;;
+            "$endpoint/meta-data/iam/security-credentials/")
+                IFS= read -r header || return 22
+                [[ "$header" == 'X-aws-ec2-metadata-token: fixture-token' ]] || return 22
+                printf '%s' "$reply"
+                return "$lookup_rc" ;;
+            *) return 22 ;;
+        esac
+    }
+
+    summary="$(print_summary)"
+    [[ ! -e "$calls" && "$summary" != *'EC2 IAM role:'* ]]
+    INSTALL_CLOUDWATCH=true
+    reply=$'example-server-role\n\n200'
+    summary="$(print_summary)"
+    grep -Fxq 'CloudWatch  : active' <<<"$summary"
+    grep -Fxq 'EC2 IAM role: example-server-role' <<<"$summary"
+
+    reply=$'not found\n404'
+    [[ "$(ec2_iam_role_status)" == 'not found in instance metadata' ]]
+    reply=$'forbidden\n403'
+    [[ "$(ec2_iam_role_status)" == "$unknown" ]]
+    lookup_rc=28
+    [[ "$(ec2_iam_role_status)" == "$unknown" ]]
+    token_rc=22
+    : >"$calls"
+    summary="$(print_summary)"
+    grep -Fxq "EC2 IAM role: $unknown" <<<"$summary"
+    [[ "$(<"$calls")" == "$endpoint/api/token" && "$summary" != *'fixture-token'* ]]
+)
+
 check_bootstrap() (
     local bootstrap="$1"
     # Load the installer's functions without running the system bootstrap.
@@ -50,6 +91,7 @@ check_bootstrap() (
     jq -e '.metrics.metrics_collected | keys == ["disk","mem","swap"]' "$config" >/dev/null
     cmp "$config" "$saved"
     [[ -x "$reload" && -f "$agent/running" ]]
+    check_role_summary </dev/null
 
     # Leave a pending edit and an unrelated active fragment across a bootstrap rerun.
     printf '{"metrics":{"namespace":"Edited"}}\n' >"$config"

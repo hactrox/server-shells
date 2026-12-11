@@ -46,7 +46,8 @@ Shared options:
 
 The Debian script also supports `--mysql` to install Oracle MySQL from the official MySQL APT repository.
 
-Publishing CloudWatch metrics requires an instance IAM role with the appropriate permissions.
+The CloudWatch setup summary shows the service state and the EC2 instance role visible through IMDSv2.
+Publishing metrics requires `cloudwatch:PutMetricData` for the credentials used by the agent.
 To change the metrics on the instance, edit the JSON and apply it with the installed helper.
 
 ```sh
